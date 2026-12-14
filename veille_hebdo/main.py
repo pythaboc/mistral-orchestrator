@@ -8,7 +8,6 @@ Usage :
 """
 
 import asyncio
-from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field
 
@@ -46,9 +45,19 @@ class VeilleInput(BaseModel):
 
 
 @workflows.activity()
-async def lancer_session_veille(agent_name: str, message: str, idempotency_key: str) -> dict:
-    """Ouvre une session sur l'agent déployé et attend la fin du tour."""
+async def lancer_session_veille(agent_name: str, sujet: str, consigne: str) -> dict:
+    """Ouvre une session sur l'agent déployé et attend la fin du tour.
+
+    Tourne dans une activité (pas dans le workflow) : le bac à sable Temporal
+    interdit datetime.now() dans le code workflow, seule l'activité peut le faire.
+    """
+    from datetime import datetime, timezone
+
     from mistralai import agents
+
+    semaine = datetime.now(timezone.utc).strftime("%G-W%V")
+    message = f"[Veille hebdomadaire — {sujet} — semaine {semaine}]\n{consigne}"
+    idempotency_key = f"veille-hebdo:{agent_name}:{semaine}"
 
     agent = agents.Agent.load_from(agent_name=agent_name)  # suit les redéploiements
     session = await agent.start_session(idempotency_key=idempotency_key)
@@ -60,6 +69,7 @@ async def lancer_session_veille(agent_name: str, message: str, idempotency_key: 
     return {
         "agent": agent_name,
         "session_id": session_id,
+        "semaine": semaine,
         "resume": text,
     }
 
@@ -68,15 +78,8 @@ async def lancer_session_veille(agent_name: str, message: str, idempotency_key: 
 class VeilleHebdoLeCarnet:
     @workflows.workflow.entrypoint
     async def run(self, input: VeilleInput) -> dict:
-        semaine = datetime.now(timezone.utc).strftime("%G-W%V")
-        message = f"[Veille hebdomadaire — {input.sujet} — semaine {semaine}]\n{input.consigne}"
-        resultat = await lancer_session_veille(
-            input.agent_name,
-            message,
-            idempotency_key=f"veille-hebdo:{input.agent_name}:{semaine}",
-        )
-        resultat["semaine"] = semaine
-        return resultat
+        # Le code workflow doit rester déterministe : tout l'appel agent vit dans l'activité.
+        return await lancer_session_veille(input.agent_name, input.sujet, input.consigne)
 
 
 if __name__ == "__main__":
