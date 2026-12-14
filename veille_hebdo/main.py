@@ -52,6 +52,7 @@ async def lancer_session_veille(agent_name: str, sujet: str, consigne: str) -> d
     interdit datetime.now() dans le code workflow, seule l'activité peut le faire.
     """
     from datetime import datetime, timezone
+    import os
 
     from mistralai import agents
 
@@ -59,7 +60,18 @@ async def lancer_session_veille(agent_name: str, sujet: str, consigne: str) -> d
     message = f"[Veille hebdomadaire — {sujet} — semaine {semaine}]\n{consigne}"
     idempotency_key = f"veille-hebdo:{agent_name}:{semaine}"
 
-    agent = agents.Agent.load_from(agent_name=agent_name)  # suit les redéploiements
+    # En déploiement managé, la plateforme injecte un token de compte de service
+    # via MISTRAL_SA_TOKEN_PATH ; en local, on retombe sur MISTRAL_API_KEY.
+    sa_path = os.environ.get("MISTRAL_SA_TOKEN_PATH")
+    api_key = None
+    if sa_path and os.path.exists(sa_path):
+        with open(sa_path) as fh:
+            api_key = fh.read().strip()
+    if not api_key:
+        api_key = os.environ.get("MISTRAL_API_KEY")
+    client = agents.Client(api_key=api_key) if api_key else None
+
+    agent = agents.Agent.load_from(agent_name=agent_name, client=client)  # suit les redéploiements
     session = await agent.start_session(idempotency_key=idempotency_key)
     state = await session.run(message, idempotency_key=f"{idempotency_key}:run")
     if isinstance(state, agents.Busy):  # un autre tour tournait déjà : on attend le nôtre
