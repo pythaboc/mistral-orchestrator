@@ -1,3 +1,5 @@
+# Build context = racine du dépôt (build_directory="."), pour que le worker puisse
+# importer la définition de l'agent depuis ../le_carnet/main.py.
 # Written for `veille-hebdo`. It is yours to edit: deploys build it as it is.
 FROM ghcr.io/astral-sh/uv:0.11-debian-slim
 
@@ -10,15 +12,16 @@ RUN apt-get update \
 # outside /root so that the worker's user can run it.
 ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_INSTALL_DIR=/opt/python \
-    PATH="/app/.venv/bin:$PATH"
+    UV_PROJECT_ENVIRONMENT=/app/veille_hebdo/.venv \
+    PATH="/app/veille_hebdo/.venv/bin:$PATH"
 
 WORKDIR /app
 COPY . .
-RUN uv sync --frozen --no-dev \
+RUN cd /app/veille_hebdo && uv sync --frozen --no-dev \
  && useradd --create-home --shell /usr/sbin/nologin agent \
  && chown -R agent:agent /app
 
 # The worker does not need root.
 USER agent
 
-CMD ["python", "main.py"]
+CMD ["python", "/app/veille_hebdo/main.py"]

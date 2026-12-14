@@ -1,17 +1,17 @@
-# veille-hebdo — cron qui lance l'agent managé `le-carnet`
+# veille-hebdo — cron qui exécute l'agent `le-carnet`
 
-Workflow (Mistral Workflows SDK v4) déployé en managé sous le nom **`veille-hebdo`** (`build_directory = "veille_hebdo"`). Chaque exécution ouvre une **session de l'agent managé `le-carnet`** (`agents.Agent.load_from(agent_name="le-carnet")`) avec une consigne de veille, attend la fin du tour, et retourne le résumé + le `session_id`.
+Workflow (Mistral Workflows SDK) déployé en managé sous le nom **`veille-hebdo`**. Chaque exécution construit l'agent **le-carnet dans le processus worker** (définition importée depuis `le_carnet/main.py` à la racine du dépôt — build context = racine) et ouvre une session avec une consigne de veille ; le résumé est le résultat du workflow.
 
-## Pourquoi un workflow et pas un cron direct sur l'agent
+## Pourquoi l'agent en local plutôt que `Agent.load_from(agent_name="le-carnet")`
 
-Les agents gérés (Agents SDK) ne sont pas eux-mêmes des workflows enregistrables : `create_workflow_schedule` cible un **workflow**. Ce petit workflow sert donc de « pont cron → agent » : le schedule appelle le workflow, le workflow démarre la session `le-carnet`. La session, elle, est durable côté Mistral (reprise après crash, visible dans Studio → Agents gérés → Sessions).
+L'API Sessions (`POST /v2/agents/sessions`) résout un nom d'agent dans l'application de l'appelant (`mistral-agents-sdk-unified-harness`) : un run de workflow (compte de service) ne voit pas l'agent déployé par nom (erreur 400 « Unknown agent name »). En revanche, un agent construit localement avec `agents.Agent(...)` tourne dans le worker du workflow, authentifié par le token de compte de service injecté (`MISTRAL_SA_TOKEN_PATH`, exposé en `MISTRAL_API_KEY`), et le connecteur `web_search` utilise la clé Tavily du workspace. L'agent déployé `le-carnet` reste utilisable interactivement (Studio / Le Chat) ; le cron exécute la même définition d'agent dans le worker.
 
 ## Workflow
 
 - Nom enregistré : **`veille-hebdo-le-carnet`**
-- Entrée (`VeilleInput`) : `agent_name` (défaut `le-carnet`), `sujet`, `consigne` (veille hebdo par défaut : normes API/ASME/ISO/DNV, publications RDM pétrolière, REX, fabricants — sources publiques, ≥ 2 sources croisées, source+date citées).
-- Activité `lancer_session_veille` : `start_session(idempotency_key="veille-hebdo:<agent>:<semaine ISO>")` puis `session.run(...)` ; gère `agents.Busy` ; retourne `{agent, session_id, resume}`.
-- Idempotence : la clé contient la semaine ISO, donc une réexécution dans la même semaine rejoue la même session au lieu d'en créer une nouvelle.
+- Entrée (`VeilleInput`) : `sujet`, `consigne` (veille hebdo par défaut : normes API/ASME/ISO/DNV, publications RDM pétrolière, REX, fabricants — sources publiques, ≥ 2 sources croisées, source+date citées).
+- Activité `lancer_session_veille` : construit l'agent via `_load_carnet_agent()` (import de `../le_carnet/main.py`), `start_session(idempotency_key="veille-hebdo:le-carnet:<semaine ISO>")` puis `session.run(...)` ; gère `agents.Busy` ; retourne `{agent, session_id, semaine, resume}`. `datetime.now()` est calculé dans l'activité car le bac à sable Temporal l'interdit dans le code workflow.
+- Idempotence : la clé contient la semaine ISO — une réexécution dans la même semaine rejoue la même session.
 
 ## Déploiement local
 
@@ -27,7 +27,10 @@ python main.py          # worker local (lit MISTRAL_API_KEY injectée ou dans .e
 # depuis la racine du dépôt, commit poussé sur la branche :
 # deploy_workflow_deployment(deployment_name="veille-hebdo",
 #                           github_url="https://github.com/pythaboc/mistral-orchestrator",
-#                           revision=<sha>, build_directory="veille_hebdo", hardened=false)
+#                           revision=<sha>,
+#                           build_directory=".",            # racine : le worker importe ../le_carnet
+#                           dockerfile_path="veille_hebdo/Dockerfile",
+#                           hardened=false)
 # puis, après un run de test :
 # create_workflow_schedule(workflow_identifier="veille-hebdo-le-carnet",
 #                          deployment_name="veille-hebdo",
